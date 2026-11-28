@@ -32,7 +32,10 @@ export declare interface Annotation {
     readonly borderDashArray?: number | number[];
     /** Border width in px. @default the chart's `annotationBorderWidth` */
     readonly borderWidth?: number;
-    /** Optional text label drawn at the top of the annotation. */
+    /**
+     * Optional text label, drawn at the top of the annotation unless
+     * `label.position` or `label.taskId` places it elsewhere.
+     */
     readonly label?: AnnotationLabel;
     /** Start date (a line when `x2` is omitted), in `inputDateFormat`. */
     readonly x1: string;
@@ -53,14 +56,56 @@ export declare interface AnnotationLabel {
     /** Label font weight. @default the chart's `fontWeight` */
     readonly fontWeight?: string;
     /**
+     * Pixels to move the label right (negative: left) from the annotation's
+     * left edge, in screen pixels under RTL too. A negative offset stops at the
+     * left edge of the timeline.
+     * @default 0
+     */
+    readonly offsetX?: number;
+    /**
+     * Pixels to move the label down (negative: up) from where `position` puts
+     * it. The label stays inside the annotation: an offset that would carry it
+     * past the top or the bottom of the rows stops it at that edge.
+     * @default 0
+     */
+    readonly offsetY?: number;
+    /**
      * Orientation of this label's text. Falls back to the chart's
      * `annotationOrientation`.
      * @default the chart's `annotationOrientation` (`Orientation.Horizontal`)
      */
     readonly orientation?: Orientation;
+    /**
+     * Where the label sits along the annotation: `'top'` (over the first row),
+     * `'bottom'` (over the last row) or `'task'` (beside the row of `taskId`).
+     * The placement holds through scrolling, zoom and export.
+     * @default `'task'` when `taskId` is set, otherwise `'top'`
+     */
+    readonly position?: AnnotationLabelPosition;
+    /**
+     * Id of the task whose row the label sits beside, centred on that row (a
+     * label taller than the row too, as far as the chart's top and bottom
+     * allow), with `position: 'task'` (the default when this is set). While the
+     * task is collapsed under a parent the label sits beside its nearest drawn
+     * ancestor; on a grouped chart, while the task is folded into a collapsed
+     * group, beside that group's header. When the task is filtered out, the id
+     * is unknown, or no ancestor is drawn, the label goes to the top.
+     */
+    readonly taskId?: string;
     /** Label text. */
     readonly text?: string;
 }
+
+/**
+ * Where an annotation's label sits along the annotation, which runs down every
+ * task row:
+ *
+ * - `'top'`: at the top, over the first row.
+ * - `'bottom'`: at the bottom, over the last row.
+ * - `'task'`: beside the row of the task named by `label.taskId`, centred on
+ *   that row.
+ */
+export declare type AnnotationLabelPosition = 'top' | 'bottom' | 'task';
 
 declare interface AnnotationOptions {
     readonly annotationBgColor?: string;
@@ -143,11 +188,36 @@ declare class ApexGantt extends BaseChart {
      */
     private pendingStartScroll;
     /**
-     * Set when `scrollToTask` or `setState({scroll})` scrolls after a render and
-     * before its first frame, so that frame's start scroll and scroll restore do
-     * not undo it. Reset by every render.
+     * Set when `scrollToTask`, `scrollToDate` or `setState({scroll})` scrolls
+     * after a render and before its first frame, so that frame's start scroll
+     * does not undo it. Reset by every render (a requested view still waiting
+     * to settle is applied on that render's frame instead).
      */
     private scrollRequestedSinceRender;
+    /**
+     * The scroll calls the page made (`setState({scroll})`, `scrollToDate`,
+     * `scrollToTask`) and that have not settled, oldest first. They are applied
+     * at once, and again in order on the frame callbacks of the renders made up
+     * to their first frame (see {@link requestedViewMark}), laid over the
+     * scroll each of them restores, so neither a render in between nor the
+     * proxy scrollbar, sized on that frame, loses them. Applied in order, a
+     * later call wins on the side it sets, a nearest-edge `scrollToTask` is
+     * measured from where the calls before it put the view, and a side no call
+     * sets keeps the scroll it had. Each side is worked out when it is applied,
+     * against the geometry in force then. Asked for before the first render,
+     * they wait for that render.
+     */
+    private requestedView;
+    /**
+     * The render count when the requested view was first written to a rendered
+     * chart on a frame, or `null` until then. Every render made after that
+     * frame captures the scroll it painted, so only the frames of renders up to
+     * this one still have to apply it; a page that renders on every frame would
+     * otherwise keep it forever.
+     */
+    private requestedViewMark;
+    /** Counts full renders, so a requested view can tell whether one came after it. */
+    private renderCount;
     /** Whether the caller passed `height` to the constructor (read before defaults are merged). */
     private readonly heightFromUser;
     /**
@@ -342,6 +412,8 @@ declare class ApexGantt extends BaseChart {
     /** Cached references to frequently queried DOM elements. Populated by cacheDomElements() after each render. */
     private domCache;
     private scrollManager;
+    /** Keeps the top-row labels of a two-row header on screen while their cells are (see HeaderLabelPinner). */
+    private readonly headerLabelPinner;
     private zoomManager;
     private layoutManager;
     private styleManager;
@@ -420,6 +492,24 @@ declare class ApexGantt extends BaseChart {
      * ```
      */
     render(_data?: TaskInput[]): HTMLElement;
+    /**
+     * Put the scroll back on the frame the rebuilt DOM first paints: the one
+     * captured before a re-render (unless `restoreCaptured` is false, on a
+     * first paint), with a scroll the page asked for laid over it.
+     *
+     * Called after performAfterActions() was scheduled, so this frame callback
+     * runs after the proxy scrollbar is sized and the RTL start scroll is
+     * applied, but still before the browser paints. restoreState() writes
+     * synchronously: deferring the writes any further (a nested rAF, a
+     * timeout) lands them after the first paint, and every scrolled re-render
+     * visibly flashes at scroll (0,0).
+     *
+     * A requested view is laid over the captured scroll here and on the frames
+     * of the renders made before it was first painted. The captured scroll
+     * goes first, so a side the request leaves out (a `scrollToDate()` is
+     * horizontal only) keeps the scroll it had.
+     */
+    private scheduleScrollRestore;
     private cacheDomElements;
     private clearDomCache;
     private performAfterActions;
@@ -1025,8 +1115,15 @@ declare class ApexGantt extends BaseChart {
      * opened, then the row is scrolled to. Pass `{expand: false}` to leave them
      * closed.
      *
+     * With `align` (`'start'`, `'center'` or `'end'`) the bar is put at that
+     * place in the viewport instead. Either way the scroll survives a render in
+     * between, as {@link scrollToDate} describes, and the nearest-edge scroll is
+     * measured from where the view is then (after a `scrollToDate()` made just
+     * before it, for instance).
+     *
      * @param taskId - The `id` of the task to show.
-     * @param options - `expand` (default `true`) opens collapsed ancestors and groups.
+     * @param options - `expand` (default `true`) opens collapsed ancestors and
+     *   groups; `align` (default `'nearest'`) is where the bar lands.
      * @returns `true` when the task's row is shown (scrolled to, or already in
      *   view); `false` for an unknown id, a task the active filter hides, or a
      *   hidden task with `expand: false`.
@@ -1035,6 +1132,7 @@ declare class ApexGantt extends BaseChart {
      * ```ts
      * gantt.scrollToTask('task-42');
      * gantt.scrollToTask('task-42', { expand: false }); // only if already visible
+     * gantt.scrollToTask('task-42', { align: 'center' }); // bar in the middle of the view
      * ```
      */
     scrollToTask(taskId: string, options?: ScrollToTaskOptions): boolean;
@@ -1048,6 +1146,99 @@ declare class ApexGantt extends BaseChart {
      * @example const task = gantt.getTask('task-42');
      */
     getTask(taskId: string): Task | null;
+    /**
+     * Scroll the timeline so a date lands at the start, centre or end of its
+     * viewport. Under RTL the start is the viewport's right edge, where the time
+     * axis starts. The scroll stops at the ends of the timeline.
+     *
+     * The scroll is applied at once, so `getState()` reads it straight away, and
+     * again on the first frame of the latest render that follows, worked out
+     * against the zoom in force then. A render in between (an `update()`, a
+     * `setState()`, a resize) therefore keeps the date in place instead of
+     * restoring the scroll it captured, and `setState({zoom})` followed by
+     * `scrollToDate()` in the same task moves to a zoom level and a date in one
+     * step. Only the horizontal scroll changes: the rows stay where they were.
+     * Called before the first render, the scroll waits for it, however much
+     * later it comes, and is applied on that render's first frame.
+     *
+     * @param date - A `Date`, epoch milliseconds, or a string in the chart's
+     *   `inputDateFormat` (or ISO 8601), like a task's dates.
+     * @param options - `align` (default `'start'`) is where the date lands.
+     * @returns `false` for a date that cannot be read, otherwise `true`.
+     *
+     * @example
+     * ```ts
+     * gantt.scrollToDate('2026-03-01'); // 1 March at the start of the view
+     * gantt.setState({ zoom: 960 }); // 40 px an hour
+     * gantt.scrollToDate(new Date(2026, 2, 1, 12), { align: 'center' });
+     * ```
+     */
+    scrollToDate(date: Date | number | string, options?: ScrollToDateOptions): boolean;
+    /**
+     * Where a task sits on the timeline at the current zoom: its bar's `left`
+     * and `width` (for a milestone, the bounding box of its diamond as drawn),
+     * and its row's `top` and `height`, in the timeline's content
+     * coordinates (see {@link TaskGeometry}). For placing your own overlay on a
+     * bar, or a scroll of your own; {@link scrollToTask} and
+     * {@link scrollToDate} cover the usual cases.
+     *
+     * @returns `null` for an unknown id, or a task whose row is not shown (under
+     *   a collapsed parent, or hidden by the filter).
+     *
+     * @example
+     * ```ts
+     * const g = gantt.getTaskGeometry('task-42');
+     * const view = gantt.getTimelineViewport();
+     * if (g && view) console.log('bar starts', g.left - view.scrollLeft, 'px into the view');
+     * ```
+     */
+    getTaskGeometry(taskId: string): TaskGeometry | null;
+    /**
+     * The horizontal extent of a task's mark as drawn: a bar's own `left` and
+     * `width`, and for a milestone the box of its diamond. A milestone is a
+     * square turned 45 degrees about its centre (its date), so the diamond is
+     * `Math.SQRT2` times as wide as the square's inline width.
+     */
+    private drawnBarBox;
+    /**
+     * The part of the timeline in view: the viewport's size, its scroll and the
+     * dates at its two ends (see {@link TimelineViewport}). Read it, for
+     * instance, to pick a zoom that fits a range of dates:
+     * `zoom = viewport.width / days`.
+     *
+     * @returns `null` before the first render.
+     *
+     * @example
+     * ```ts
+     * const view = gantt.getTimelineViewport();
+     * if (view) gantt.setState({ zoom: view.width / 7 }); // one week across the view
+     * ```
+     */
+    getTimelineViewport(): TimelineViewport | null;
+    /** A date the page passed, as epoch milliseconds, or `null` when it cannot be read. */
+    private toEpochMs;
+    /**
+     * The scroll, from where the time axis starts, that puts the span
+     * `[start, start + width]` (axis pixels) at `align` in the viewport, or
+     * `null` while the viewport has no width to centre or end-align against.
+     */
+    private alignedScroll;
+    /**
+     * Bring a task's bar and row into view with the least scroll (the
+     * nearest edge, a row height of margin on the timeline), as a requested
+     * view: measured, each time it is applied, from the scroll in force then.
+     * A side already in view is left alone.
+     */
+    private scrollTaskNearest;
+    /**
+     * The raw `scrollLeft` nearest to the current one that shows a task's bar
+     * in the timeline viewport with a row height of margin on each side (a bar
+     * wider than the viewport fills it), or `null` when there is no viewport to
+     * measure against.
+     */
+    private nearestScrollLeft;
+    /** Put a task's bar at `align` in the viewport and its row in view, as a requested view. */
+    private scrollTaskAligned;
     /**
      * Return every task as it is now, edits included, as copies (like
      * {@link getTask}) in tree order (each parent before its children).
@@ -1094,17 +1285,18 @@ declare class ApexGantt extends BaseChart {
     /** Shared body of {@link expandTask} and {@link collapseTask}. */
     private setTaskCollapsed;
     /**
-     * Nearest-edge scroll that brings a task's bar and row into view, for a task
-     * whose row is in the visible list. Returns whether a scroll was applied.
+     * The least vertical scroll that shows a task's row below the sticky
+     * header (the scroll in force when its row is in view already), or `null`
+     * when the row is not shown or the pane has no height.
      */
-    private scrollTaskIntoView;
+    private nearestRowScroll;
     /**
      * Scroll bookkeeping at the start of a render. Returns whether the scroll
      * this render captures is worth restoring: one captured before the first
      * frame (a second render() in the same task) is not a position anyone chose.
      */
     private beginRenderScroll;
-    /** Record a page-requested scroll so the next frame's start scroll and restore leave it alone. */
+    /** Record a page-requested scroll so the next frame's start scroll leaves it alone. */
     private noteRequestedScroll;
     /**
      * Capture the current UI view state — zoom, scroll, collapse, selection, sort,
@@ -1135,12 +1327,31 @@ declare class ApexGantt extends BaseChart {
     /** Apply the `filterRules` / `quickFilter` slice of a {@link GanttUiState} (no render). */
     private applyFilterState;
     /**
-     * Restore scroll offsets after a render (deferred so the DOM has laid out).
-     * `horizontal` is measured from where the time axis starts, as `getState`
-     * reports it, and is written to the timeline body (and the header and proxy
-     * scrollbar with it) rather than to the proxy alone.
+     * Scroll by `step` now, after the calls still waiting to settle, and again
+     * on the first frame of the latest render that follows (see
+     * {@link requestedView}). `horizontal` is measured from where the time axis
+     * starts, as `getState` reports it, and is written to the timeline body,
+     * the header and the proxy scrollbar together.
      */
-    private applyScrollState;
+    private requestView;
+    /**
+     * Apply the requested view on a frame, as of the render `renderCount`, and
+     * let it go once no frame still to come could undo it: when no render has
+     * come since `renderCount`, or when `renderCount` is at or past the mark set
+     * on the first frame that painted it (see {@link requestedViewMark}). Before
+     * the first render nothing can be applied and the request waits for it.
+     */
+    private settleRequestedView;
+    /**
+     * Write the requested view to the rendered chart, its steps in order. A
+     * side that cannot be worked out yet is skipped. Returns `false` when there
+     * is no request or no rendered timeline to write it to.
+     */
+    private applyRequestedView;
+    /** The element that scrolls the rows: the split view around both panels. */
+    private verticalScroller;
+    /** Bring the top-row header labels into view (see HeaderLabelPinner). */
+    private pinHeaderLabels;
     /** Resolve the persistence config, or `null` when disabled / storage is unavailable (SSR). */
     private resolvePersistence;
     /** Debounced write of the current state to storage; no-op when persistence is off. */
@@ -1509,17 +1720,29 @@ export declare interface AvatarsRendererOptions {
  * pick between the two based on whether the label fits. Use `render` to
  * compose names with chips, icons, or owner info.
  *
- * Outside labels are not currently rendered for milestones (the diamond is a
- * rotated element); set `render` to return an empty string to opt out for any
- * task.
+ * Milestones are labelled too, beside the diamond (see `milestones`). Set
+ * `render` to return an empty string to leave any one task unlabelled.
  */
 export declare interface BarLabelOptions {
     /** Where to render the label relative to the bar. @default 'right' */
     readonly position?: BarLabelPosition;
-    /** Task field whose value populates the label when `render` is not set. @default 'name' */
-    readonly field?: keyof Task;
+    /**
+     * Key whose value populates the label when `render` is not set: a `Task`
+     * field, or a custom key your task objects carry (for example
+     * `'durationLabel'`). A missing or `null` value draws an empty label.
+     * @default 'name'
+     */
+    readonly field?: keyof Task | (string & {});
     /** Custom renderer. Overrides `field` when provided. */
     readonly render?: BarLabelRenderer;
+    /**
+     * Label milestones as well as bars. A milestone's label sits beside its
+     * diamond, on the left when `position` is `'left'` and on the right
+     * otherwise, and reads the same `field` or `render` as a bar's. Set `false`
+     * to draw milestones with no label (releases up to 3.23 never labelled them).
+     * @default true
+     */
+    readonly milestones?: boolean;
     /** Extra CSS class added to the label element. */
     readonly className?: string;
     /**
@@ -1537,14 +1760,24 @@ export declare interface BarLabelOptions {
 /**
  * Where to render the task label relative to the bar.
  *
- * - `'right'` (default) — rendered immediately to the right of the bar;
+ * - `'right'` (default): rendered immediately to the right of the bar;
  *   always visible regardless of bar width.
- * - `'inside'` — centered inside the bar; clipped when the bar is narrower
- *   than the text.
- * - `'left'` — rendered immediately to the left of the bar.
- * - `'auto'` — `'inside'` when the label fits, otherwise `'right'`. Uses a
- *   character-width estimate for plain-text content; falls back to `'right'`
- *   when a custom `render` returns HTML/elements.
+ * - `'inside'`: centered inside the bar; clipped when the bar is narrower
+ *   than the text. A split task (one with `segments`) draws it in its longest
+ *   piece (the first, of pieces of equal length), never across a gap.
+ * - `'left'`: rendered immediately to the left of the bar.
+ * - `'auto'`: `'inside'` when the label fits, otherwise `'right'`. The text
+ *   the label draws (what `render` returns, or the `field` value) must fit
+ *   with 12px to spare in the bar, or for a split task in its longest piece.
+ *   Only the label's text is measured, in the chart's font. Styling inside
+ *   rendered markup (another font size or weight, padding, margins, gaps),
+ *   images and icons are not counted, and a web font that has not loaded yet
+ *   is measured by its fallback. Give such a renderer a fixed position, or
+ *   render after `document.fonts.ready`.
+ *
+ * A milestone's diamond holds no text, so a milestone draws its label beside
+ * the diamond: on the left under `'left'`, on the right under every other
+ * position.
  */
 export declare type BarLabelPosition = 'inside' | 'left' | 'right' | 'auto';
 
@@ -2744,8 +2977,15 @@ export declare interface GanttMessages {
         readonly task: Task;
     }) => string;
     /**
-     * Builds an interactive/read-only bar aria-label. `progress` is set for
-     * read-only bars. `task` is the bar's task, with its current values.
+     * Builds a task bar's aria-label. `progress` is set only for a bar that
+     * reports progress (`role="progressbar"`): a read-only task bar on a chart
+     * where some task has progress above 0 or `enableProgressDrag` is on. It is
+     * unset for an interactive bar (`role="slider"`) and for a read-only bar with
+     * no progress to report (`role="img"`: a milestone, or any bar on a chart
+     * with no progress). Set as a template, it labels the bars without
+     * `progress`, and those with it read `barAriaLabelWithProgress`. `task` is
+     * the bar's task, with its current values.
+     * @default '{name}: {start} to {end}'
      */
     readonly barAriaLabel: (ctx: {
         name: string;
@@ -2775,8 +3015,12 @@ export declare interface GanttMessages {
     /** Summary-bar aria-label when it can collapse. Param: `name`. @default '{name} (summary) \u2014 collapse' */
     readonly summaryAriaLabelCollapse: string;
     /**
-     * Bar aria-label of a read-only bar, which reports progress. Params: `name`,
-     * `start`, `end`, `progress`. @default '{name}: {start} to {end}, {progress}% complete'
+     * Aria-label of a bar that reports progress (`role="progressbar"`): a
+     * read-only task bar on a chart where some task has progress above 0 or
+     * `enableProgressDrag` is on. Every other bar reads `barAriaLabel`. A
+     * `barAriaLabel` function you pass builds both labels instead, and is given
+     * `progress` for these bars. Params: `name`, `start`, `end`, `progress`.
+     * @default '{name}: {start} to {end}, {progress}% complete'
      */
     readonly barAriaLabelWithProgress: string;
     /** Progress-ring cell aria-label. Param: `value`. @default '{value} percent complete' */
@@ -3199,7 +3443,9 @@ export declare interface GanttUserOptions {
      * right of the bar so narrow bars don't clip the text. Set
      * `position: 'inside'` to render centered inside the bar instead, or
      * `'auto'` to pick automatically; supply `render` to compose names with
-     * chips/icons/avatars.
+     * chips/icons/avatars. Milestones are labelled beside the diamond unless
+     * `milestones` is `false`.
+     * @default {position: 'right', field: 'name'}
      */
     readonly barLabel?: BarLabelOptions;
     /** Top and bottom margin inside each row for the task bar in pixels. @default 8 */
@@ -4063,6 +4309,30 @@ declare namespace renderers {
 }
 export { renderers }
 
+/**
+ * Where a date or a task lands in the timeline's viewport, in reading order:
+ * `'start'` is the viewport's left edge (the right edge under RTL, where the
+ * time axis starts), `'end'` the opposite edge.
+ */
+export declare type ScrollAlign = 'start' | 'center' | 'end';
+
+/**
+ * Options for `gantt.scrollToDate()`.
+ *
+ * The scroll is applied at once (so `getState()` in the same task reads it)
+ * and again on the first frame of the latest render that
+ * follows, against the zoom in force then. A render in between (an
+ * `update()`, a `setState()`, a resize) therefore keeps the date where it was
+ * asked to be rather than restoring the scroll it captured.
+ */
+export declare interface ScrollToDateOptions {
+    /**
+     * Where the date lands in the viewport.
+     * @default 'start'
+     */
+    readonly align?: ScrollAlign;
+}
+
 /** Options for `gantt.scrollToTask()`. */
 export declare interface ScrollToTaskOptions {
     /**
@@ -4072,6 +4342,22 @@ export declare interface ScrollToTaskOptions {
      * @default true
      */
     readonly expand?: boolean;
+    /**
+     * Where the task's bar lands in the timeline's viewport. `'nearest'`
+     * scrolls the least that shows the whole bar with a row height of margin
+     * on each side (and nothing when it is in view); a bar wider than the
+     * viewport is scrolled the least that fills the viewport with it.
+     * `'start'` puts the bar's start at the start of the viewport (its left
+     * edge, the right edge under RTL), `'center'` centres the bar and `'end'`
+     * puts the bar's end at the end of the viewport. A milestone is aligned by
+     * its diamond's bounding box (see {@link TaskGeometry}). The row is always
+     * scrolled to the nearest edge.
+     *
+     * The scroll is applied at once and again on the next frame, as
+     * {@link ScrollToDateOptions} describes, so a render in between keeps it.
+     * @default 'nearest'
+     */
+    readonly align?: ScrollAlign | 'nearest';
 }
 
 /**
@@ -4290,6 +4576,33 @@ export declare interface TaskDraggedEventDetail {
  * visible so the tree context is preserved).
  */
 export declare type TaskFilterPredicate = (task: Task) => boolean;
+
+/**
+ * Where a task sits on the timeline, from `gantt.getTaskGeometry()`, in the
+ * timeline's content coordinates (pixels, at the current zoom).
+ *
+ * `left` and `width` are measured like the bars' CSS `left` and `width`: from
+ * the left edge of the timeline's content, under RTL too. Subtract
+ * {@link TimelineViewport.scrollLeft} for a position in the viewport. `top`
+ * and `height` are the task's row, measured from the top of the first row (the
+ * header not included), on the same scale as the vertical scroll.
+ *
+ * A milestone is drawn as a square turned 45 degrees about its date, so its
+ * `left` and `width` are the bounding box of the diamond on screen: `width` is
+ * `Math.SQRT2` times the square's side, and the box is centred on the date
+ * (under RTL too, where the date is mirrored). `scrollToTask()` aligns a
+ * milestone by the same box.
+ */
+export declare interface TaskGeometry {
+    /** Left edge of the task's bar (a milestone: of its diamond's bounding box). */
+    readonly left: number;
+    /** Width of the task's bar (a milestone: of its diamond's bounding box, centred on its date). */
+    readonly width: number;
+    /** Top of the task's row. */
+    readonly top: number;
+    /** Height of the task's row: the `rowHeight` option. */
+    readonly height: number;
+}
 
 /**
  * Raw task data shape passed to `new ApexGantt()` via `GanttUserOptions.series`
@@ -4748,6 +5061,32 @@ export declare interface TimelineHeaderTierFormat {
  * is the type `TimelineHeaderFormat` had before 3.23.0.
  */
 export declare type TimelineHeaderTierRows = Partial<Record<TierId, TimelineHeaderTierFormat>>;
+
+/**
+ * The part of the timeline in view, from `gantt.getTimelineViewport()`.
+ */
+export declare interface TimelineViewport {
+    /** Width of the timeline's viewport in pixels (the task list not included). */
+    readonly width: number;
+    /** Height of the rows' viewport in pixels (the header not included). */
+    readonly height: number;
+    /**
+     * Horizontal scroll measured from where the time axis starts (the right
+     * edge under RTL), as `getState().scroll.horizontal` reports it.
+     */
+    readonly horizontal: number;
+    /** Vertical scroll in pixels, as `getState().scroll.vertical` reports it. */
+    readonly vertical: number;
+    /**
+     * The raw `scrollLeft` of the timeline: the viewport's left edge in the
+     * coordinates of {@link TaskGeometry.left}, in both directions.
+     */
+    readonly scrollLeft: number;
+    /** The earliest date in view. */
+    readonly start: Date;
+    /** The latest date in view. */
+    readonly end: Date;
+}
 
 /**
  * A plain button in the custom toolbar area.

@@ -103,7 +103,7 @@ The layout can be configured by passing a second argument to `ApexGantt` with th
 | `barBorderRadius` | `string` | `'5px'` | CSS border-radius applied to task bars. Not scaled by `--apx-radius-factor` (see [Corner radius](#corner-radius)). |
 | `barMargin` | `number` | `8` | Top and bottom margin inside each row for the task bar. |
 | `barTextColor` | `string` | `'#FFFFFF'` | Text color rendered inside task bars. A task's own `barTextColor` wins. |
-| `barLabel` | `BarLabelOptions` | `{ position: 'right', field: 'name' }` | Per-task bar label. Defaults to `position: 'right'` so labels stay visible regardless of bar width. Set `position: 'inside'` to render centered inside the bar, `'left'` to render before it, or `'auto'` to pick between `'inside'` and `'right'` based on bar width; supply `render: (task) => string \| HTMLElement` to compose the name with chips, icons, or owner info. When `position: 'left'`, the timeline auto-reserves `120px` of leading space so labels don't disappear under the task-list panel — tune via `barLabel.leadingPadding`. Outside labels are not currently rendered for milestones. |
+| `barLabel` | `BarLabelOptions` | `{ position: 'right', field: 'name' }` | Per-task bar label. Defaults to `position: 'right'` so labels stay visible regardless of bar width. Set `position: 'inside'` to render centered inside the bar, `'left'` to render before it, or `'auto'` to put it inside when its text fits and on the right otherwise. `'auto'` measures the text the label draws (what `render` returns, or the `field` value) in the chart's font; a split task's inside label sits in its longest piece, so `'auto'` measures against that piece. `field` takes any key of your task objects, custom ones included (`field: 'durationLabel'`). Supply `render: (task) => string \| HTMLElement` to compose the name with chips, icons, or owner info. Under `'auto'` only the label's text is measured, in the chart's font: styling inside rendered markup (another font size or weight, padding, margins, gaps), images and icons are not counted, and a web font that has not loaded yet is measured by its fallback. Give such a renderer a fixed position, or render after `document.fonts.ready`. When `position: 'left'`, the timeline auto-reserves `120px` of leading space so labels don't disappear under the task-list panel: tune via `barLabel.leadingPadding`. Milestones are labelled beside the diamond, on the left under `'left'` and on the right otherwise; set `milestones: false` to leave them unlabelled. |
 | `summaryBarColor` | `string` | `'#94A3B8'` (light) / `'#8FBCBC'` (dark) | Fill color for summary (group) bars. |
 | `milestoneColor` | `string` | `'#7C3AED'` (light) / `'#A78BFA'` (dark) | Fill color for milestone diamonds. |
 | `arrowColor` | `string` | `'#94A3B8'` (light) / `'#94A3B8'` (dark) | Color of dependency arrows between tasks. Subtle slate-gray by default so links don't compete with bars. When you do not pass it, `--apex-gantt-dependency-line` on the container sets it, then `--apx-grid`. |
@@ -116,7 +116,7 @@ The layout can be configured by passing a second argument to `ApexGantt` with th
 | `enableProjectBoundary` | `boolean` | `false` | When `true`, two vertical lines mark the project's earliest start and latest end across all rows. Auto-recomputes when tasks are added, removed, or rescheduled. |
 | `projectBoundaryColor` | `string` | `'#7C3AED'` | Stroke colour for the project-boundary lines. Falls back to `annotationBorderColor` when omitted. |
 | `enableRollups` | `boolean` | `false` | When `true`, summary (parent) rows display thin rollup markers below the summary bar at each leaf descendant's date range. Useful for keeping children visible at a glance even when the parent is collapsed. |
-| `enableResize` | `boolean` | `true` | Allow the task-list panel to be resized by dragging the divider. |
+| `enableResize` | `boolean` | `true` | Allow the task-list panel to be resized by dragging the divider. With `false` there is no divider: the task list keeps its width (`tasksContainerWidth`) and the timeline scrolls, horizontally and with the rows, in the space that is left. |
 | `enableExport` | `boolean` | `true` | Show the export button in the toolbar. |
 | `exportFormat` | `'svg' \| 'png' \| 'pdf'` | `'svg'` | Format produced by the toolbar export button. `svg` is vector; `png` rasterizes the chart; `pdf` embeds a raster on a single page. Any format is also available programmatically via `gantt.exportChart(format)`. |
 | `autoSizeColumns` | `boolean` | `true` | Auto-size each task-list column to fit its header title and cell content, growing the panel (never below `tasksContainerWidth`) so nothing is clipped. `minWidth` sets a column's preferred (default) width and `maxWidth` (default `320px`) the ceiling. The panel stays freely resizable: dragging the divider stretches columns proportionally or shrinks them (down to a small floor, so a large `minWidth` never blocks resizing). Set `false` for the legacy behavior where the panel width is split purely by `flexGrow`. See [Column Configuration](#column-configuration). |
@@ -239,7 +239,7 @@ The keys below (new in 3.22) are strings; a `{name}` in one is filled with that 
 | `filterOperatorContains` | `contains` |  | Filter operator; likewise `filterOperatorNotContains` (`does not contain`), `filterOperatorEquals` (`equals`), `filterOperatorNotEquals` (`does not equal`), `filterOperatorStartsWith` (`starts with`), `filterOperatorEndsWith` (`ends with`), `filterOperatorGt` (`greater than`), `filterOperatorGte` (`greater or equal`), `filterOperatorLt` (`less than`), `filterOperatorLte` (`less or equal`), `filterOperatorBefore` (`before`), `filterOperatorAfter` (`after`), `filterOperatorOn` (`on`), `filterOperatorIsEmpty` (`is empty`) and `filterOperatorNotEmpty` (`is not empty`). `filterOperatorLabel` reads them. |
 | `summaryAriaLabelExpand` | `{name} (summary) \u2014 expand` | `name` | Label of a summary bar that can expand (written here with the escape for U+2014). |
 | `summaryAriaLabelCollapse` | `{name} (summary) \u2014 collapse` | `name` | Label of a summary bar that can collapse. |
-| `barAriaLabelWithProgress` | `{name}: {start} to {end}, {progress}% complete` | `name`, `start`, `end`, `progress` | Label of a read-only bar. |
+| `barAriaLabelWithProgress` | `{name}: {start} to {end}, {progress}% complete` | `name`, `start`, `end`, `progress` | Label of a bar that reports progress: a read-only task bar on a chart that tracks progress (see [Keyboard and screen readers](#keyboard-and-screen-readers)). |
 | `progressRingAriaLabel` | `{value} percent complete` | `value` | Progress-ring cell label. |
 | `taskListAriaLabel` | `Gantt task list` |  | Task-list label (the `taskListAriaLabel` option wins). |
 | `timelineHeaderAriaLabel` | `Timeline header` |  | Timeline header label. |
@@ -272,7 +272,7 @@ Each of the seven function keys also takes a template string, so a dictionary of
 | `groupCountLabel` | `({count})` | `count` |
 | `editTaskTitle` | `Edit Task: {name}` | `name` |
 | `summaryAriaLabel` | `{name} (summary)` | `name`. A summary bar that can toggle reads `summaryAriaLabelExpand` when collapsed and `summaryAriaLabelCollapse` when expanded. |
-| `barAriaLabel` | `{name}: {start} to {end}` | `name`, `start`, `end`. A read-only bar, which reports `progress`, reads `barAriaLabelWithProgress`. |
+| `barAriaLabel` | `{name}: {start} to {end}` | `name`, `start`, `end`. A bar that reports `progress` (a read-only task bar on a chart that tracks progress) reads `barAriaLabelWithProgress`; every other bar, a read-only one on a chart with no progress included, reads this. |
 | `barAriaValueText` | `{start} to {end}, {durationDays} days` | `start`, `end`, `durationDays` |
 | `progressAriaLabel` | `{name} progress` | `name` |
 
@@ -372,8 +372,8 @@ const {ja} = require('apexgantt/locales/ja');
 
 ```html
 <!-- CDN: the pack script sets window.ApexGanttLocales.ja, and can load before or after the library -->
-<script src="https://cdn.jsdelivr.net/npm/apexgantt@3.23.1/apexgantt.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/apexgantt@3.23.1/locales/ja.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/apexgantt@3.24.0/apexgantt.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/apexgantt@3.24.0/locales/ja.min.js"></script>
 <script>
   const gantt = new ApexGantt(document.getElementById('gantt-container'), {
     series: tasks,
@@ -392,7 +392,7 @@ const {ja} = require('apexgantt/locales/ja');
 
 **React.** Pass the pack in the options: `<ApexGanttChart tasks={tasks} options={{locale: {pack: ja}}} />`. A pack is plain data and every message in it is a string, so the wrapper's structural comparison sees the same options on every render and no memoizing is needed.
 
-**Blazor.** Every message key, the seven function keys included, now takes a string, so `LocaleOptions.Messages` (a `Dictionary<string, string>`) can carry a full translation, for example the `messages` of `locales/ja.json`. Choosing a first-party pack by name arrives with a Blazor-ApexGantt release that bundles the pack files.
+**Blazor.** Every message key, the seven function keys included, now takes a string, so `LocaleOptions.Messages` (a `Dictionary<string, string>`) can carry a full translation, for example the `messages` of `locales/ja.json`. From Blazor-ApexGantt 1.6.0, `LocaleOptions.Pack = "ja"` chooses the bundled pack by name, and `TimelineHeaderFormat` and `CalendarOptions.WeekStart` / `FiscalYearStartMonth` carry the header formats and the fiscal year.
 
 #### What the ja pack sets
 
@@ -447,6 +447,8 @@ Any object of the `GanttLocalePack` shape works as a pack, so a translation can 
 ### Timeline header formats
 
 `locale.timelineHeaderFormat` replaces the labels of the timeline header, one tier and row at a time. The header has two rows: a coarse **top** row and a fine **sub** row, each drawn from one of eight tiers (`minute`, `hour`, `halfday`, `day`, `week`, `month`, `quarter`, `year`). Rows you leave unset keep the built-in labels, and the cells themselves (where they start, how wide they are) never change; only the text does.
+
+A top-row label is centred in its cell, and stays on screen while any part of its cell is: zoomed in, where a day or a month is wider than the timeline, the label moves along the cell as you scroll or move the splitter (as a sticky label would), stopping at the cell's ends. Only the top row of a two-row header moves this way. The sub row's labels, and the single row of a header zoomed far out, stay centred. A label that is already in view is not moved, and an export draws every label centred.
 
 This recipe gives Japanese labels with Monday weeks, calendar years by default and 年度 labels once a fiscal year is set. The first-party [`ja` pack](#locale-packs) ships these rows and more, so `locale: {pack: ja}` is the shorter route; the recipe shows how the rows are built:
 
@@ -648,6 +650,9 @@ Each tasks should be in below format
       fontSize: '12px', // optional
       fontWeight: 'bold', // optional
       orientation: Orientation.Vertical, // optional, falls back to annotationOrientation
+      position: 'bottom', // optional: 'top' (default), 'bottom', or 'task' with taskId
+      offsetX: 4, // optional, px
+      offsetY: -6, // optional, px
     },
     borderDashArray: [6, 3], // optional, falls back to annotationBorderDashArray
   },
@@ -665,6 +670,19 @@ Each tasks should be in below format
 | `label.text` | `string` | `undefined` | Label text. |
 | `label.orientation` | `Orientation` | `annotationOrientation` | `Orientation.Horizontal` reads left to right; `Orientation.Vertical` runs the text up the annotation's edge. |
 | `label.fontColor`, `label.fontFamily`, `label.fontSize`, `label.fontWeight` | `string` | the chart's font options | Label typography. |
+| `label.position` | `AnnotationLabelPosition` (`'top' \| 'bottom' \| 'task'`) | `'task'` when `label.taskId` is set, otherwise `'top'` | Where the label sits along the annotation: `'top'` over the first row, `'bottom'` over the last row, `'task'` beside the row of `label.taskId`, centred on it (a label taller than the row too, as far as the top and bottom of the rows allow). The placement holds through scrolling, zoom and export. |
+| `label.taskId` | `string` | `undefined` | The task whose row a `'task'` label sits beside. While the task is collapsed under a parent, the label sits beside its nearest drawn ancestor; on a grouped chart, while the task is folded into a collapsed group, beside that group's header. When the task is filtered out, the id is unknown, or no ancestor is drawn, the label goes to the top. |
+| `label.offsetX` | `number` | `0` | Pixels to move the label right (negative: left) from the annotation's left edge, in screen pixels under RTL too. A label moved left stops at the left edge of the timeline. |
+| `label.offsetY` | `number` | `0` | Pixels to move the label down (negative: up) from where `position` puts it. The label stays inside the annotation: past the top or the bottom of the rows it stops at that edge. |
+
+A label beside a task keeps a chart's tags clear of its bars without giving up a row for them: name a row that is empty under the annotation's date, or put the tags at the bottom.
+
+```js
+annotations: [
+  {x1: '07-20-2026', label: {text: 'Code freeze', taskId: 'qa'}},
+  {x1: '07-27-2026', label: {text: 'Release', position: 'bottom', offsetY: -4}},
+];
+```
 
 ## Column Configuration
 
@@ -925,6 +943,8 @@ gantt.setState(saved);
 
 `scroll.horizontal` is read from and written to the timeline body, measured from where the time axis starts (the right edge under RTL, see [Localization & RTL](#localization--rtl)); `scroll.vertical` is the row list's `scrollTop`. A `setState({scroll})` or `scrollToTask()` called straight after `render()` is not undone by the chart's first frame.
 
+`setState({zoom, scroll})` applies both in one step: the scroll is written in the same call, after the zoom's render, so `getState()` reads it straight away, and again on the next frame. A render in between (an `update()`, another `setState()`, a resize) keeps it rather than restoring the scroll it captured. To move to a date rather than a pixel offset, follow `setState({zoom})` with [`scrollToDate()`](#37a-scrolltodatedate-options).
+
 `setState()` accepts a partial state, so you can restore just one slice:
 
 ```js
@@ -1151,7 +1171,15 @@ You do not need to listen for DOM mutations yourself. If your renderer returns a
 
 ## Keyboard and screen readers
 
-Every task bar is a tab stop. Interactive bars (dragging or resizing on) have `role="slider"` and read-only ones `role="progressbar"`; the label and value text come from the `barAriaLabel` and `barAriaValueText` messages (see [Localization & RTL](#localization--rtl)), and `aria-keyshortcuts` lists only the keys that work on that bar. The label, value and value text are rebuilt after every accepted edit (drag, resize, progress drag, keyboard, dialog, inline edit or `updateTask()`), so a screen reader reads the new dates.
+Every task bar is a tab stop. What a bar is to a screen reader depends on what it can do and on whether the chart tracks progress:
+
+| Bar | Role | Label | Value |
+| --- | --- | --- | --- |
+| Interactive (dragging or resizing on) | `slider` | `barAriaLabel` | its dates, as `barAriaValueText` |
+| Read-only task bar on a chart that tracks progress | `progressbar` | `barAriaLabelWithProgress` | its progress, 0 to 100 |
+| Any other read-only bar | `img` | `barAriaLabel` | none |
+
+A chart tracks progress when some task has `progress` above 0, or when `enableProgressDrag` is on. On such a chart a task at 0% reads as 0% complete; on a chart with no progress at all, a read-only bar is a scheduled span named by its dates, so a screen reader does not announce "0 percent" for each one. A milestone never reports progress. A `barAriaLabel` function builds every label and is given `progress` only for a bar that reports it. The labels come from the messages (see [Localization & RTL](#localization--rtl)), and `aria-keyshortcuts` lists only the keys that work on that bar. The role, label and value are rebuilt after every accepted edit (drag, resize, progress drag, keyboard, dialog, inline edit or `updateTask()`), so a screen reader reads the new dates, and an edit that gives the chart its first progress, or takes away its last, turns every read-only task bar (not milestones) into a progress bar or back.
 
 | Key on a focused bar | Effect | Needs |
 | --- | --- | --- |
@@ -1744,6 +1772,8 @@ const saved = gantt.getState();
 
 Restore a state produced by `getState()`. Any omitted field is left untouched, so a partial state (for example `{ sort: [...] }`) applies just that slice. Re-renders once, then emits `sortChange` / `filterChange` for the parts that changed. Pass `{ silent: true }` to suppress those events.
 
+`zoom` and `scroll` in one call land together: the scroll is applied in the call, after the zoom, and again on the next frame, and a render in between keeps it (see [UI state persistence](#ui-state-persistence)).
+
 ```js
 gantt.setState(saved);
 gantt.setState({sort: [{key: ColumnKey.Name, direction: 'asc'}]}); // partial
@@ -1815,15 +1845,32 @@ Return the current column order as an array of keys (left-to-right), reflecting 
 
 ### 37. `scrollToTask(taskId, options?)`
 
-Scroll the timeline (and, if needed, the row list) so a task's bar is in view, using nearest-edge alignment. Backs the per-row scroll chevrons; call it directly to "locate" a task from search results, selection, or your own toolbar button.
+Scroll the timeline (and, if needed, the row list) so a task's bar is in view, using nearest-edge alignment: the least scroll that shows the bar with a row height of margin on each side, or, for a bar wider than the viewport, that fills the viewport with it. Backs the per-row scroll chevrons; call it directly to "locate" a task from search results, selection, or your own toolbar button.
 
 A task hidden under a collapsed parent (or, while grouping, in a collapsed group) is revealed first: `options.expand` (`ScrollToTaskOptions`, default `true`) opens its collapsed ancestors and group, then scrolls to the row. Pass `{expand: false}` to leave them closed.
+
+`options.align` (`'nearest'`, `'start'`, `'center'` or `'end'`, default `'nearest'`) puts the bar at that place in the viewport instead: `'start'` puts its start at the start of the viewport (the right edge under RTL), `'center'` centres it, `'end'` puts its end at the end of the viewport. The row still scrolls to the nearest edge. Either way the scroll survives a render in between, like [`scrollToDate()`](#37a-scrolltodatedate-options), and calls made one after another before a frame apply in order: a later call wins on the side it sets, and a nearest-edge scroll is measured from where the calls before it put the view (`scrollToDate()` then `scrollToTask()` shows the task from that date).
 
 Returns `true` when the task's row is shown (scrolled to, or already in view), and `false` for an unknown id, a task the active filter hides, or a hidden task with `expand: false`.
 
 ```js
 gantt.scrollToTask('task-42');
 gantt.scrollToTask('task-42', {expand: false}); // only if its row is already visible
+gantt.scrollToTask('task-42', {align: 'center'}); // the bar in the middle of the view
+```
+
+### 37a. `scrollToDate(date, options?)`
+
+Scroll the timeline so a date lands at the start, centre or end of its viewport (`ScrollToDateOptions.align`: `'start'`, `'center'` or `'end'`, default `'start'`). Under RTL the start is the viewport's right edge, where the time axis starts. The scroll stops at the ends of the timeline. `date` is a `Date`, epoch milliseconds, or a string in the chart's `inputDateFormat` (or ISO 8601), like a task's dates.
+
+The scroll is applied at once, so `getState()` reads it straight away, and again on the first frame of the latest render that follows, worked out against the zoom in force then. A render in between therefore keeps the date in place, and `setState({zoom})` followed by `scrollToDate()` moves to a zoom level and a date in one step. Only the horizontal scroll changes: the rows stay where they were. Called before the first render, the scroll waits for it (however much later it comes, after a data fetch for instance) and is applied on that render's first frame.
+
+Returns `false` for a date it cannot read (and does nothing), otherwise `true`.
+
+```js
+gantt.scrollToDate('2026-03-01'); // 1 March at the start of the view
+gantt.setState({zoom: 960}); // 40 px an hour
+gantt.scrollToDate(new Date(2026, 2, 1, 12), {align: 'center'});
 ```
 
 ### 38. `getTask(taskId)`
@@ -1832,6 +1879,27 @@ Return a task as it is now, edits included, or `null` for an unknown id. The res
 
 ```js
 const task = gantt.getTask('task-42');
+```
+
+### 38a. `getTaskGeometry(taskId)`
+
+Return where a task sits on the timeline at the current zoom, as a `TaskGeometry` in the timeline's content coordinates: `left` and `width` are its bar's, measured like the bar's CSS `left` (from the left edge of the timeline's content, under RTL too), and `top` and `height` are its row's, measured from the top of the first row (on the scale of the vertical scroll). For a milestone, `left` and `width` are the bounding box of the diamond as drawn: the diamond is a square turned 45 degrees, so the box is `Math.SQRT2` times the square's side, centred on the milestone's date (mirrored with it under RTL). `scrollToTask()` with `align` places a milestone by the same box. Returns `null` for an unknown id, or a task whose row is not shown (under a collapsed parent, or filtered out). Use it to place your own overlay on a bar; `scrollToTask()` and `scrollToDate()` cover scrolling.
+
+```js
+const g = gantt.getTaskGeometry('task-42'); // { left, width, top, height }
+const view = gantt.getTimelineViewport();
+const onScreen = g.left - view.scrollLeft; // px from the viewport's left edge
+```
+
+### 38b. `getTimelineViewport()`
+
+Return the part of the timeline in view, as a `TimelineViewport`: `width` (the timeline's viewport, the task list not included), `height` (the rows' viewport, the header not included), `horizontal` and `vertical` (the scroll, as `getState().scroll` reports it), `scrollLeft` (the raw left-origin scroll, in the coordinates of `getTaskGeometry().left`), and `start` and `end` (the earliest and latest dates in view). Returns `null` before the first render.
+
+```js
+// Fit a range of dates: zoom is pixels per day.
+const {width} = gantt.getTimelineViewport();
+gantt.setState({zoom: width / days});
+gantt.scrollToDate(middle, {align: 'center'});
 ```
 
 ### 39. `getTasks()`
@@ -2042,6 +2110,18 @@ new ApexGantt(el, {series, theme: 'dusk'});
 ```
 
 An `update()` that passes a theme of the same mode keeps the colours you set; one that changes the mode resets them as described for `theme`. A name nothing is registered under renders as `'light'`. A theme registered under `'light'` or `'dark'` adds its tokens to that built-in theme.
+
+### Toolbar icons, focus ring and scrollbar
+
+The toolbar icons and the keyboard focus ring follow the theme. The ring is drawn on the chart's tab stops: toolbar buttons, sortable column headers, task rows and the add-task row, the expand chevrons, the splitter, the timeline header, the bars, the scroll buttons and the horizontal scrollbar (a dependency arrow you can edit highlights its line instead). The icons take the text colour a theme layer sets: `--apex-gantt-font-color`, `--apx-fore`, a registered theme, or the design system (its muted text for the icons, its text on hover). The `fontColor` option does not reach them, since spreading a preset such as `LightTheme` passes it and must render exactly as the theme does. When you pass `fontColor`, the icons skip `--apex-gantt-font-color`, `--apx-fore` and the registered theme too, as your text does. The ring takes `--apx-accent`, a registered theme's accent, or the design system's focus colour. Otherwise both take the defaults of the paper the chart paints, which on a light paper are the colours they always had (`#444`, `#111` on hover, a `#005fcc` ring) and on a dark paper keep the same contrast (`#C9CED6`, `#F3F4F6` on hover, a `#60A5FA` ring). An icon, hover or ring colour that comes out under 3:1 against the paper (WCAG 1.4.11), measured as it shows over the paper when it is translucent, gives way to that paper's default whenever the default shows better, so a token chosen for another paper does not hide them. A see-through paper is not judged, since what shows through it is the page's. Three CSS variables set on the container, or anything it inherits from, win over all of that:
+
+| Variable                     | Sets                            |
+| ---------------------------- | ------------------------------- |
+| `--toolbar-icon-color`       | Toolbar icons and text buttons  |
+| `--toolbar-icon-hover-color` | Toolbar icons under the pointer |
+| `--focus-ring-color`         | The keyboard focus ring         |
+
+On a dark paper the horizontal scrollbar under the timeline takes the chart's colours (its track the paper, its thumb `borderColor`), from one shared rule: no stylesheet is added per chart or per render.
 
 ### Corner radius
 
