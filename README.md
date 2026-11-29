@@ -372,8 +372,8 @@ const {ja} = require('apexgantt/locales/ja');
 
 ```html
 <!-- CDN: the pack script sets window.ApexGanttLocales.ja, and can load before or after the library -->
-<script src="https://cdn.jsdelivr.net/npm/apexgantt@3.24.0/apexgantt.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/apexgantt@3.24.0/locales/ja.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/apexgantt@3.24.1/apexgantt.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/apexgantt@3.24.1/locales/ja.min.js"></script>
 <script>
   const gantt = new ApexGantt(document.getElementById('gantt-container'), {
     series: tasks,
